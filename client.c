@@ -54,7 +54,29 @@ void print_help() {
     }
 }
 
+/*
+    processes the arguments and parses the information into settings
+
+    @param argc : number of arguments
+    @param argv : the value of the arguments
+
+    @return 0 if the parse was successful and the program should continue
+            1 if the parse was successful and the program should end
+            -1 if the parse was unsuccessful and the program should end
+*/
 int process_args(int argc, char *argv[]) {
+    for (int i = 0; i < argc; i++) {
+        if (strcmp("-h", argv[i]) == 0 ||
+            strcmp("--help", argv[i]) == 0) {
+            // print out help text
+            print_help();
+            return 1; // return and end program
+        }
+        //else if () {
+
+        //}
+
+    }
     return -1;
 }
 
@@ -84,6 +106,9 @@ int main(int argc, char *argv[]) {
     // setup sigactions (ill-advised to use signal for this project, use sigaction with default (0) flags instead)
 
     // parse arguments
+    int status = process_args(argc, argv);
+
+    if (status != 0) return status; // if status is 1 or -1, end the program
 
     // get username
 
