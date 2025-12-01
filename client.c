@@ -204,6 +204,8 @@ int process_args(int argc, char *argv[]) {
     // resolve the address
     if (domain != NULL) {
         // uses the domain
+
+        // the commented code uses addrinfo
         //struct addrinfo hints, *res;
 
         //memset(&hints, 0, sizeof hints); // resets the data in hints
@@ -218,6 +220,7 @@ int process_args(int argc, char *argv[]) {
 
         // uses the first resolved address' sin_addr
         //settings.server.sin_addr = ((struct sockaddr_in*) (res -> ai_addr)) -> sin_addr;
+
         struct hostent *host_info = gethostbyname(domain);
         if (host_info == NULL) {
             fprintf(stderr, "Host could not be resolved\n");
@@ -278,11 +281,52 @@ ssize_t perform_full_read(void *buf, size_t n) {
     return -1;
 }
 
+/*
+    ensures that the message is in a proper format and will not interfere with the code
+
+    @param message : a pointer to the message object
+
+    @return 0 if the message is valid, -1 if not
+*/
+int verify_message(message_t *message) {
+    // get a pointer to the message
+    char text[1024];
+    memcpy(text, message -> message, 1024);;
+
+    // iterate through each character
+    for (int i = 0; i < 1023; i++) {
+        // if a null terminator is found, then the message has ended and we can return 0
+        if (text[i] == '\0') {
+            if (i == 0) {
+                fprintf(stderr, "Empty Message\n");
+                return -1;
+            }
+            return 0;
+        }
+        if (text[i] == '\n') {
+            // sets the rest of the string to null terminators
+            memset(text + i + 1, 0, 1024 - i - 1);
+            return 0;
+        }
+        // if any other non-printable character is found, then the message is invalid
+        if (!isprint(text[i])) {
+            fprintf(stderr, "Non-printable character present in the message\n");
+            return -1;
+        }
+    }
+    // ensure the text is null terminated
+    if (text[1023] == '\0') return 0;
+    fprintf(stderr, "Message is too long\n");
+    return -1;
+}
+
 int write_message(message_t *message) {
 
     // converts the parts of the message into network order
     message -> message_type = htonl(message -> message_type);
     message -> timestamp = htonl(message -> timestamp);
+
+    if (verify_message(message) != 0) return -1;
 
     // message and username are chars, so they don't need to be converted
     if (write(settings.socket_fd, message, sizeof(message)) <= 0) {
@@ -292,10 +336,70 @@ int write_message(message_t *message) {
 
     return 0;
 }
-int create_thread() {
+
+int print_message(message_t *message) {
+    // formats the time
+    time_t t_stamp = message -> timestamp;
+    char time_str[80];
+    strftime(time_str, sizeof(time_str), "%Y-%m-%d %H:%M:%S", localtime(&t_stamp));
+
+    int c_printed = fprintf(stdout, "[%s] %s: ", time_str, message -> username);
+
+    char *msg = (message -> message);
+
+    char mention_text[33];
+    memcpy(mention_text + 1, settings.username, 32);
+    mention_text[0] = '@';
+    int mention_len = strnlen(mention_text, 33);
+
+    char *user_found = strstr(msg, mention_text);
+
+    while (user_found != NULL) {
+        // prints out the message until the @ mention
+        c_printed += fprintf(stdout, "%.*s",user_found - msg, msg);
+
+        // creates the alarm bell
+        if (!settings.quiet) c_printed += fprintf(stdout, "\a");
+
+        // prints the highlighted @ mention
+        c_printed += fprintf(stdout, "%s%s%s", COLOR_RED, mention_text, COLOR_RESET);
+
+        // copy the information from after the metion is found
+        // the amt of information is buffer - what was already read
+        msg = user_found + mention_len;
+        user_found = strstr(msg, mention_text);
+    }
+
+    c_printed += fprintf(stdout, "%s\n", msg);
+
+    return c_printed;
 
 }
+
 void* receive_messages_thread(void* arg) {
+    bool connected = 1;
+    while (connected) {
+         message_t message;
+         // read message from the server
+         if (read(settings.socket_fd, &message, sizeof(message)) == sizeof(message_t)) {
+             // translate to host
+             message.timestamp = ntohl(message.timestamp);
+             message.message_type = ntohl(message.message_type);
+
+             // check message type
+             if (message.message_type == MESSAGE_RECV) {
+             
+             }
+             else if (message.message_type == SYSTEM) {
+
+             }
+             else if (message.message_type == DISCONNECT) {
+                 
+                 connected = 0;
+             }
+         }
+
+    }
     // while some condition(s) are true
         // read message from the server (ensure no short reads)
         // check the message type
@@ -303,11 +407,13 @@ void* receive_messages_thread(void* arg) {
             // for system types, print the message in gray with username SYSTEM
             // for disconnect types, print the reason in red with username DISCONNECT and exit
             // for anything else, print an error
+
+    pthread_exit(0);
 }
 
-int main(int argc, char *argv[]) {
+int min(int argc, char *argv[]) {
     // setup sigactions (ill-advised to use signal for this project, use sigaction with default (0) flags instead)
-
+    
 
     // parse arguments
     int status = process_args(argc, argv);
@@ -338,7 +444,10 @@ int main(int argc, char *argv[]) {
     }
 
     // create and start receive messages thread
-    
+    pthread_t receive_thread;
+    pthread_create(&receive_thread, NULL, receive_messages_thread, NULL);
+
+    // write messages onto the server
 
     // while some condition(s) are true
         // read a line from STDIN
@@ -346,6 +455,8 @@ int main(int argc, char *argv[]) {
         // send message to the server
     
     // wait for the thread / clean up
+    void *receive_thread_return;
+    pthread_join(receive_thread, &receive_thread_return);
 
     // cleanup and return
     printf("success");
