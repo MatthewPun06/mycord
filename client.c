@@ -68,13 +68,13 @@ void print_help() {
 */
 void print_argument_error(int arg_type) {
     if (arg_type == PORT) {
-        fprintf(stderr, "Missing the argument for --port");
+        fprintf(stderr, "Missing the argument for --port\n");
     }
     else if (arg_type == IP) {
-        fprintf(stderr, "Missing the argument for --ip");
+        fprintf(stderr, "Missing the argument for --ip\n");
     }
     else if (arg_type == DOMAIN) {
-        fprintf(stderr, "Missing the argument for --domain");
+        fprintf(stderr, "Missing the argument for --domain\n");
     }
 }
 
@@ -96,7 +96,7 @@ int process_args(int argc, char *argv[]) {
     bool ip_used = 0, domain_used = 0;;
 
     int argument_type = 0;
-    for (int i = 0; i < argc; i++) {
+    for (int i = 1; i < argc; i++) {
         if (strncmp("-h", argv[i], 2) == 0 ||
             strncmp("--help", argv[i], 6) == 0) {
             // handle if another command is missing argument
@@ -126,7 +126,7 @@ int process_args(int argc, char *argv[]) {
             }
             if (domain_used) {
                 // print an error message to standard error
-                fprintf(stdout, "IP address cannot be specified with a domain name. Choose one.");
+                fprintf(stdout, "IP address cannot be specified with a domain name. Choose one.\n");
                 return -1;
             }
             argument_type = IP;
@@ -140,7 +140,7 @@ int process_args(int argc, char *argv[]) {
             }
             if (ip_used) {
                 // print an error message to standard error
-                fprintf(stdout, "IP address cannot be specified with a domain name. Choose one.");
+                fprintf(stdout, "IP address cannot be specified with a domain name. Choose one.\n");
                 return -1;
             }
             argument_type = DOMAIN;
@@ -157,7 +157,7 @@ int process_args(int argc, char *argv[]) {
         else {
             // sets the arguments
             if (argument_type == 0) {
-                fprintf(stderr, "Invalid command line argument");
+                fprintf(stderr, "Invalid command line argument\n");
                 return -1;
             }
             else if (argument_type == PORT) {
@@ -169,6 +169,7 @@ int process_args(int argc, char *argv[]) {
             else if (argument_type == DOMAIN) {
                 domain = argv[i];
             }
+            argument_type = NONE;
         }
     }
 
