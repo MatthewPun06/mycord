@@ -65,16 +65,43 @@ void print_help() {
             -1 if the parse was unsuccessful and the program should end
 */
 int process_args(int argc, char *argv[]) {
+    char* port = "8080\0";
+    char* ip = "127.0.0.1\0";
+    char* domain = ip;
+
+    bool ip_used = 0, domain_used = 0;;
+
     for (int i = 0; i < argc; i++) {
-        if (strcmp("-h", argv[i]) == 0 ||
-            strcmp("--help", argv[i]) == 0) {
+        if (strncmp("-h", argv[i], 2) == 0 ||
+            strncmp("--help", argv[i], 6) == 0) {
             // print out help text
             print_help();
             return 1; // return and end program
         }
-        //else if () {
+        else if (strncmp("--port", argv[i], 6) == 0) {
 
-        //}
+        }
+        else if (strncmp("--ip", argv[i], 4) == 0) {
+            if (domain_used) {
+                // print an error message to standard error
+                fprintf(stdout, "IP address cannot be specified with a domain name. Choose one.");
+                return -1;
+            }
+            ip_used = 1;
+            ip = argv[i];
+        }
+        else if (strncmp("--domain", argv[i], 8) == 0) {
+            if (ip_used) {
+                // print an error message to standard error
+                fprintf(stdout, "IP address cannot be specified with a domain name. Choose one.");
+                return -1;
+            }
+            domain_used = 1;
+            domain = argv[i];
+        }
+        else if (strncmp("--quiet", argv[i], 7) == 0) {
+            settings.quiet = 1; // set quiet to true (1)
+        }
 
     }
     return -1;
