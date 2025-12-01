@@ -27,6 +27,33 @@ static char* COLOR_GRAY = "\033[90m";
 static char* COLOR_RESET = "\033[0m";
 static settings_t settings = {0};
 
+// creates an array to store the help text
+const static char* help_text[] = {
+    "usage: ./client [-h] [--port PORT] [--ip IP] [--domain DOMAIN] [--quiet]\n",
+    "mycord client\n",
+    "options:",
+    "  --help                show this help message and exit",
+    "  --port PORT           port to connect to (default: 8080)",
+    "  --ip IP               IP to connect to (default: \"127.0.0.1\")",
+    "  --domain DOMAIN       Domain name to connect to (if domain is specified, IP must not be)",
+    "  --quiet               do not perform alerts or mention highlighting\n",
+    "examples:",
+    "  ./client --help (prints the above message)",
+    "  ./client --port 1738 (connects to a mycord server at 127.0.0.1:1738)",
+    "  ./client --domain example.com (connects to a mycord server at example.com:8080)"
+};
+
+/*
+    prints out the help text into stdout (not async safe)
+*/
+void print_help() {
+    // loop through the array of help text
+    for (int i = 0; i < 12; i++) {
+        // print each element of the array on a new line
+        printf("%s\n", help_text[i]);
+    }
+}
+
 int process_args(int argc, char *argv[]) {
     return -1;
 }
