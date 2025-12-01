@@ -12,8 +12,22 @@
 #include <ctype.h>
 #include <stdint.h>
 
-// typedef enum MessageType { ... } message_type_t;
-// typedef struct __attribute__((packed)) Message { ... } message_t;
+typedef enum MessageType {
+    LOGIN,
+    LOGOUT,
+    MESSAGE_SEND,
+    MESSAGE_RECV,
+    DISCONNECT,
+    SYSTEM
+} message_type_t;
+
+typedef struct __attribute__((packed)) Message {
+    unsigned int message_type;
+    unsigned int timestamp;
+    char username[32];
+    char message[1024];
+} message_t;
+
 typedef struct Settings {
     struct sockaddr_in server;
     bool quiet;
@@ -190,23 +204,32 @@ int process_args(int argc, char *argv[]) {
     // resolve the address
     if (domain != NULL) {
         // uses the domain
-        struct addrinfo hints, *res;
+        //struct addrinfo hints, *res;
 
-        memset(&hints, 0, sizeof hints); // resets the data in hints
-        hints.ai_family = AF_INET; // IPv4
-        hints.ai_socktype = SOCK_STREAM; // TCP
+        //memset(&hints, 0, sizeof hints); // resets the data in hints
+        //hints.ai_family = AF_INET; // IPv4
+        //hints.ai_socktype = SOCK_STREAM; // TCP
 
         // uses the hints to resolve potential domain names
-        if (getaddrinfo(domain, port, &hints, &res) != 0) {
-            fprintf(stderr, "DNS lookup failed");
-            return -1;
-        }
+        //if (getaddrinfo(domain, port, &hints, &res) != 0) {
+        //    fprintf(stderr, "DNS lookup failed");
+        //    return -1;
+        //}
 
         // uses the first resolved address' sin_addr
-        settings.server.sin_addr = ((struct sockaddr_in*) (res -> ai_addr)) -> sin_addr;
+        //settings.server.sin_addr = ((struct sockaddr_in*) (res -> ai_addr)) -> sin_addr;
+        struct hostent *host_info = gethostbyname(domain);
+        if (host_info == NULL) {
+            fprintf(stderr, "Host could not be resolved\n");
+            return -1;
+        }
+        if (host_info -> h_addrtype == AF_INET) {
+            settings.server.sin_addr = *((struct in_addr *) ((host_info -> h_addr_list)[0]));
+        }
     }
     // uses the ip address
-    else if (inet_aton(ip, &settings.server.sin_addr) != 1) {
+    else if (inet_aton(ip, &settings.server.sin_addr) == 1) {
+        fprintf(stderr, "IP address could not be used\n");
         return -1;
     }
 
@@ -214,7 +237,21 @@ int process_args(int argc, char *argv[]) {
 }
 
 int get_username() {
-    return -1;
+    char *username = getlogin();
+
+    if (username == NULL) {
+        fprintf(stderr, "Error getting user name\n");
+        return -1;
+    }
+    for (int i = 0; i < 31; i++) {
+        settings.username[i] = username[i];
+        if (username[i] == '\0') return 0;
+        if (!isprint(username[i])) {
+            fprintf(stderr, "Username contains non-printable characters\n");
+            return -1;
+        }
+    }
+    return 0;
 }
 
 /*
@@ -241,6 +278,23 @@ ssize_t perform_full_read(void *buf, size_t n) {
     return -1;
 }
 
+int write_message(message_t *message) {
+
+    // converts the parts of the message into network order
+    message -> message_type = htonl(message -> message_type);
+    message -> timestamp = htonl(message -> timestamp);
+
+    // message and username are chars, so they don't need to be converted
+    if (write(settings.socket_fd, message, sizeof(message)) <= 0) {
+        fprintf(stderr, "Failed to send message\n");
+        return -1;
+    }
+
+    return 0;
+}
+int create_thread() {
+
+}
 void* receive_messages_thread(void* arg) {
     // while some condition(s) are true
         // read message from the server (ensure no short reads)
@@ -254,20 +308,37 @@ void* receive_messages_thread(void* arg) {
 int main(int argc, char *argv[]) {
     // setup sigactions (ill-advised to use signal for this project, use sigaction with default (0) flags instead)
 
+
     // parse arguments
     int status = process_args(argc, argv);
 
     if (status != 0) return status; // if status is 1 or -1, end the program
 
     // get username
-
+    if (get_username() != 0) return -1;
     // create socket
+    if (create_socket() != 0) return -1;
 
     // connect to server
+    if (connect(settings.socket_fd, (const struct sockaddr*) &settings.server, sizeof(settings.server)) != 0) {
+        fprintf(stderr, "Connection unsuccessful [%s]\n", strerror(errno));
+        return -1;
+    }
 
     // create and send login message
+    message_t login_message = {0};
+    login_message.message_type = LOGIN;
+    memcpy(login_message.username, settings.username, 32);
+
+    // send the login message
+    // htonl converts from host to network (sending a message to the network)
+    if (write_message(&login_message) != 0) {
+        fprintf(stderr, "Unable to login\n");
+        return -1;
+    }
 
     // create and start receive messages thread
+    
 
     // while some condition(s) are true
         // read a line from STDIN
@@ -277,4 +348,5 @@ int main(int argc, char *argv[]) {
     // wait for the thread / clean up
 
     // cleanup and return
+    printf("success");
 }
