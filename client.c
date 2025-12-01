@@ -27,6 +27,13 @@ static char* COLOR_GRAY = "\033[90m";
 static char* COLOR_RESET = "\033[0m";
 static settings_t settings = {0};
 
+enum {
+    NONE,
+    IP,
+    DOMAIN,
+    PORT
+};
+
 // creates an array to store the help text
 const static char* help_text[] = {
     "usage: ./client [-h] [--port PORT] [--ip IP] [--domain DOMAIN] [--quiet]\n",
@@ -55,6 +62,23 @@ void print_help() {
 }
 
 /*
+    prints the missing argument error for each arg type into stderr
+
+    @param arg_type : the type of argument specified in the error message
+*/
+void print_argument_error(int arg_type) {
+    if (arg_type == PORT) {
+        fprintf(stderr, "Missing the argument for --port");
+    }
+    else if (arg_type == IP) {
+        fprintf(stderr, "Missing the argument for --ip");
+    }
+    else if (arg_type == DOMAIN) {
+        fprintf(stderr, "Missing the argument for --domain");
+    }
+}
+
+/*
     processes the arguments and parses the information into settings
 
     @param argc : number of arguments
@@ -65,50 +89,147 @@ void print_help() {
             -1 if the parse was unsuccessful and the program should end
 */
 int process_args(int argc, char *argv[]) {
-    char* port = "8080\0";
-    char* ip = "127.0.0.1\0";
-    char* domain = ip;
+    char* port = "8080";
+    char* ip = "127.0.0.1";
+    char* domain = NULL;
 
     bool ip_used = 0, domain_used = 0;;
 
+    int argument_type = 0;
     for (int i = 0; i < argc; i++) {
         if (strncmp("-h", argv[i], 2) == 0 ||
             strncmp("--help", argv[i], 6) == 0) {
+            // handle if another command is missing argument
+            if (argument_type != 0) {
+                print_argument_error(argument_type);
+                return -1;
+            }
+
             // print out help text
             print_help();
             return 1; // return and end program
         }
         else if (strncmp("--port", argv[i], 6) == 0) {
-
+            // handle if another command is missing an argument
+            if (argument_type != 0) {
+                print_argument_error(argument_type);
+                return -1;
+            }
+            // set the argument type to port to set the port on the next round
+            argument_type = PORT;
         }
         else if (strncmp("--ip", argv[i], 4) == 0) {
+            // handle if another command is missing an argument
+            if (argument_type != 0) {
+                print_argument_error(argument_type);
+                return -1;
+            }
             if (domain_used) {
                 // print an error message to standard error
                 fprintf(stdout, "IP address cannot be specified with a domain name. Choose one.");
                 return -1;
             }
+            argument_type = IP;
             ip_used = 1;
-            ip = argv[i];
         }
         else if (strncmp("--domain", argv[i], 8) == 0) {
+            // handle if another command is missing an argument
+            if (argument_type != 0) {
+                print_argument_error(argument_type);
+                return -1;
+            }
             if (ip_used) {
                 // print an error message to standard error
                 fprintf(stdout, "IP address cannot be specified with a domain name. Choose one.");
                 return -1;
             }
+            argument_type = DOMAIN;
             domain_used = 1;
-            domain = argv[i];
         }
         else if (strncmp("--quiet", argv[i], 7) == 0) {
+            // handle if another command is missing an argument
+            if (argument_type != 0) {
+                print_argument_error(argument_type);
+                return -1;
+            }
             settings.quiet = 1; // set quiet to true (1)
         }
-
+        else {
+            // sets the arguments
+            if (argument_type == 0) {
+                fprintf(stderr, "Invalid command line argument");
+                return -1;
+            }
+            else if (argument_type == PORT) {
+                port = argv[i];
+            }
+            else if (argument_type == IP) {
+                ip = argv[i];
+            }
+            else if (argument_type == DOMAIN) {
+                domain = argv[i];
+            }
+        }
     }
-    return -1;
+
+    // initializes the information in settings
+
+    // initializes the socket file descriptor
+    settings.socket_fd = socket(AF_INET, SOCK_STREAM, 0); // create a TCP socket
+    if (settings.socket_fd == -1) { // handle the error
+        fprintf(stderr, "Error on socket creation\n");
+        return -1;
+    }
+
+    // initializes the server in settings
+    // setup the address information
+    settings.server.sin_family = AF_INET; // IPv4, type of ip address
+    settings.server.sin_port = htons(atoi(port)); // host to network, store the port number
+
+    // resolve the address
+    if (domain != NULL) {
+        // uses the domain
+        struct addrinfo hints, *res;
+
+        memset(&hints, 0, sizeof hints); // resets the data in hints
+        hints.ai_family = AF_INET; // IPv4
+        hints.ai_socktype = SOCK_STREAM; // TCP
+
+        // uses the hints to resolve potential domain names
+        if (getaddrinfo(domain, port, &hints, &res) != 0) {
+            fprintf(stderr, "DNS lookup failed");
+            return -1;
+        }
+
+        // uses the first resolved address' sin_addr
+        settings.server.sin_addr = ((struct sockaddr_in*) (res -> ai_addr)) -> sin_addr;
+    }
+    // uses the ip address
+    else if (inet_aton(ip, &settings.server.sin_addr) != 1) {
+        return -1;
+    }
+
+    return 0;
 }
 
 int get_username() {
     return -1;
+}
+
+/*
+    creates a socket and initializes it into settings
+
+    @return 0 if successful, -1 if not
+*/
+int create_socket() {
+   // initializes the socket file descriptor
+    settings.socket_fd = socket(AF_INET, SOCK_STREAM, 0); // create a TCP socket
+    if (settings.socket_fd == -1) { // handle the error
+        fprintf(stderr, "Error on socket creation\n");
+        return -1;
+    }
+
+    return 0; // success
 }
 
 void handle_signal(int signal) {
