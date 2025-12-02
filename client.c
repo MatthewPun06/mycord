@@ -42,6 +42,7 @@ static char* COLOR_RESET = "\033[0m";
 static settings_t settings = {0};
 
 volatile sig_atomic_t connected = 0;
+static int logged_in = 0;
 
 enum {
     NONE,
@@ -337,10 +338,13 @@ int write_message(message_t *message) {
 }
 
 void logout() {
-    message_t logout_message = {0};
-    logout_message.message_type = htonl(LOGOUT);
-    memcpy(logout_message.username, settings.username, 32);
-    write(settings.socket_fd, &logout_message, sizeof(message_t));
+    if (logged_in) {
+        logged_in = 0;
+        message_t logout_message = {0};
+        logout_message.message_type = htonl(LOGOUT);
+        memcpy(logout_message.username, settings.username, 32);
+        write(settings.socket_fd, &logout_message, sizeof(message_t));
+    }
     connected = 0;
 }
 
@@ -349,6 +353,7 @@ void handle_signal(int signal) {
         close(settings.socket_fd);
         exit(1);
     }
+    logout();
     return;
 }
 int print_message(message_t *message) {
@@ -404,7 +409,6 @@ int print_disconnect_message(message_t *message) {
 
 void* receive_messages_thread(void* arg) {
 
-
     while (connected) {
          message_t message;
          // read message from the server
@@ -422,6 +426,7 @@ void* receive_messages_thread(void* arg) {
              }
              else if (message.message_type == DISCONNECT) {
                  print_disconnect_message(&message);
+                 kill(getpid(), SIGINT);
                  logout();
              }
              else {
@@ -488,6 +493,8 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "Error: Unable to login\n");
         return -1;
     }
+
+    logged_in = 1;
 
     // create and start receive messages thread
     pthread_t receive_thread;
