@@ -342,8 +342,6 @@ void logout() {
     memcpy(logout_message.username, settings.username, 32);
     write(settings.socket_fd, &logout_message, sizeof(message_t));
     connected = 0;
-    // DEBUG LINE
-    printf("logout");
 }
 
 void handle_signal(int signal) {
@@ -351,7 +349,6 @@ void handle_signal(int signal) {
         close(settings.socket_fd);
         exit(1);
     }
-    connected = 0;
     return;
 }
 int print_message(message_t *message) {
@@ -425,17 +422,17 @@ void* receive_messages_thread(void* arg) {
              }
              else if (message.message_type == DISCONNECT) {
                  print_disconnect_message(&message);
-                 connected = 0;
+                 logout();
              }
              else {
                  fprintf(stderr, "Error: Error getting message\n");
              }
          }
          else {
-             connected = 0;
+             logout();
         }
     }
-    pthread_exit(0);
+    pthread_exit(NULL);
 }
 
 
@@ -505,8 +502,7 @@ int main(int argc, char *argv[]) {
         int status = get_next_line(buffer, 1024);
 
         if (status == -1) {
-            pthread_cancel(receive_thread);
-            connected = 0;
+            logout();
         }
         else {
             memcpy(message.username, settings.username, 32);
@@ -521,7 +517,7 @@ int main(int argc, char *argv[]) {
     }
 
     // wait for the thread / clean up
+    pthread_join(receive_thread, NULL);
 
-    if (connected) logout();
     close(settings.socket_fd);
 }
