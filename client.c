@@ -465,10 +465,13 @@ int print_message(message_t *message) {
         c_printed += fprintf(stdout, "%.*s",user_found - msg, msg);
 
         // creates the alarm bell
-        if (!settings.quiet) c_printed += fprintf(stdout, "\a");
+        if (!settings.quiet) c_printed += fprintf(stdout, "\a%s", COLOR_RED);
 
         // prints the highlighted @ mention
-        c_printed += fprintf(stdout, "%s%s%s", COLOR_RED, mention_text, COLOR_RESET);
+        c_printed += fprintf(stdout, "%s", mention_text);
+
+        // resets the color if not in quiet mode
+        if (!settings.quiet) c_printed += fprintf(stdout, "%s", COLOR_RESET);
 
         // copy the information from after the metion is found
         // the amt of information is buffer - what was already read
