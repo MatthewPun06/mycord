@@ -16,16 +16,16 @@ typedef enum MessageType {
     LOGIN,
     LOGOUT,
     MESSAGE_SEND,
-    MESSAGE_RECV,
-    DISCONNECT,
-    SYSTEM
+    MESSAGE_RECV=10,
+    DISCONNECT=12,
+    SYSTEM=13
 } message_type_t;
 
 typedef struct __attribute__((packed)) Message {
     unsigned int message_type;
+    unsigned int timestamp;
     char username[32];
     char message[1024];
-    unsigned int timestamp;
 } message_t;
 
 typedef struct Settings {
@@ -40,7 +40,8 @@ static char* COLOR_RED = "\033[31m";
 static char* COLOR_GRAY = "\033[90m";
 static char* COLOR_RESET = "\033[0m";
 static settings_t settings = {0};
-static bool connected = 0;
+
+volatile sig_atomic_t connected = 0;
 
 enum {
     NONE,
@@ -83,13 +84,13 @@ void print_help() {
 */
 void print_argument_error(int arg_type) {
     if (arg_type == PORT) {
-        fprintf(stderr, "Missing the argument for --port\n");
+        fprintf(stderr, "Error: Missing the argument for --port\n");
     }
     else if (arg_type == IP) {
-        fprintf(stderr, "Missing the argument for --ip\n");
+        fprintf(stderr, "Error: Missing the argument for --ip\n");
     }
     else if (arg_type == DOMAIN) {
-        fprintf(stderr, "Missing the argument for --domain\n");
+        fprintf(stderr, "Error: Missing the argument for --domain\n");
     }
 }
 
@@ -108,7 +109,7 @@ int process_args(int argc, char *argv[]) {
     char* ip = "127.0.0.1";
     char* domain = NULL;
 
-    bool ip_used = 0, domain_used = 0;;
+    bool ip_used = 0, domain_used = 0;
 
     int argument_type = 0;
     for (int i = 1; i < argc; i++) {
@@ -141,7 +142,7 @@ int process_args(int argc, char *argv[]) {
             }
             if (domain_used) {
                 // print an error message to standard error
-                fprintf(stdout, "IP address cannot be specified with a domain name. Choose one.\n");
+                fprintf(stdout, "Error: IP address cannot be specified with a domain name. Choose one.\n");
                 return -1;
             }
             argument_type = IP;
@@ -155,7 +156,7 @@ int process_args(int argc, char *argv[]) {
             }
             if (ip_used) {
                 // print an error message to standard error
-                fprintf(stdout, "IP address cannot be specified with a domain name. Choose one.\n");
+                fprintf(stdout, "Error: IP address cannot be specified with a domain name. Choose one.\n");
                 return -1;
             }
             argument_type = DOMAIN;
@@ -172,7 +173,7 @@ int process_args(int argc, char *argv[]) {
         else {
             // sets the arguments
             if (argument_type == 0) {
-                fprintf(stderr, "Invalid command line argument\n");
+                fprintf(stderr, "Error: Invalid command line argument\n");
                 return -1;
             }
             else if (argument_type == PORT) {
@@ -193,7 +194,7 @@ int process_args(int argc, char *argv[]) {
     // initializes the socket file descriptor
     settings.socket_fd = socket(AF_INET, SOCK_STREAM, 0); // create a TCP socket
     if (settings.socket_fd == -1) { // handle the error
-        fprintf(stderr, "Error on socket creation\n");
+        fprintf(stderr, "Error: Error on socket creation\n");
         return -1;
     }
 
@@ -205,26 +206,9 @@ int process_args(int argc, char *argv[]) {
     // resolve the address
     if (domain != NULL) {
         // uses the domain
-
-        // the commented code uses addrinfo
-        //struct addrinfo hints, *res;
-
-        //memset(&hints, 0, sizeof hints); // resets the data in hints
-        //hints.ai_family = AF_INET; // IPv4
-        //hints.ai_socktype = SOCK_STREAM; // TCP
-
-        // uses the hints to resolve potential domain names
-        //if (getaddrinfo(domain, port, &hints, &res) != 0) {
-        //    fprintf(stderr, "DNS lookup failed");
-        //    return -1;
-        //}
-
-        // uses the first resolved address' sin_addr
-        //settings.server.sin_addr = ((struct sockaddr_in*) (res -> ai_addr)) -> sin_addr;
-
         struct hostent *host_info = gethostbyname(domain);
         if (host_info == NULL) {
-            fprintf(stderr, "Host could not be resolved\n");
+            fprintf(stderr, "Error: Host could not be resolved\n");
             return -1;
         }
         if (host_info -> h_addrtype == AF_INET) {
@@ -233,7 +217,7 @@ int process_args(int argc, char *argv[]) {
     }
     // uses the ip address
     else if (inet_aton(ip, &settings.server.sin_addr) == 1) {
-        fprintf(stderr, "IP address could not be used\n");
+        fprintf(stderr, "Error: IP address could not be used\n");
         return -1;
     }
 
@@ -246,7 +230,7 @@ int get_username() {
 
     // check if the username was successfully gotten
     if (username == NULL) {
-        fprintf(stderr, "Error getting user name\n");
+        fprintf(stderr, "Error: Error getting user name\n");
         return -1;
     }
 
@@ -260,7 +244,7 @@ int get_username() {
 
         // checks if the character is printable
         if (!isprint(username[i])) {
-            fprintf(stderr, "Username contains non-printable characters\n");
+            fprintf(stderr, "Error: Username contains non-printable characters\n");
             return -1;
         }
     }
@@ -284,7 +268,18 @@ int create_socket() {
 }
 
 ssize_t perform_full_read(void *buf, size_t n) {
-    return -1;
+    ssize_t bytes = 0;
+    char *buffer = buf;
+
+    while (bytes < n) {
+        // read the rest starting from buffer + bytes
+        ssize_t bytes_read = read(settings.socket_fd, buffer + bytes, n - bytes);
+
+        if (bytes_read == 0) return 0; // connection closed
+        if (bytes_read < 0) return -1; // error occurred
+        bytes += bytes_read;
+    }
+    return bytes;
 }
 
 /*
@@ -296,38 +291,36 @@ ssize_t perform_full_read(void *buf, size_t n) {
 */
 int verify_message(message_t *message) {
     // get a pointer to the message
-    char text[1024];
-    memcpy(text, message -> message, 1024);
 
     // iterate through each character
     for (int i = 0; i < 1023; i++) {
+        char c = (message -> message) [i];
         // if a null terminator is found, then the message has ended and we can return 0
-        if (text[i] == '\0') {
+        if (c == '\0') {
             if (i == 0 && message -> message_type == htonl(MESSAGE_SEND)) {
-                fprintf(stderr, "Empty Message\n");
+                fprintf(stderr, "Error: Empty Message\n");
                 return -1;
             }
             return 0;
         }
-        if (text[i] == '\n') {
+        if (c == '\n') {
             // sets the rest of the string to null terminators
-            memset(text + i, 0, 1024 - i);
+            memset(((char*) &(message->message)) + i, 0, 1024 - i);
             return 0;
         }
         // if any other non-printable character is found, then the message is invalid
-        if (!isprint(text[i])) {
-            fprintf(stderr, "Non-printable character present in the message\n");
+        if (!isprint(c)) {
+            fprintf(stderr, "Error: Non-printable character present in the message\n");
             return -1;
         }
     }
     // ensure the text is null terminated
-    if (text[1023] == '\0') return 0;
-    fprintf(stderr, "Message is too long\n");
+    if ((message -> message)[1023] == '\0') return 0;
+    fprintf(stderr, "Error: Message is too long\n");
     return -1;
 }
 
 int write_message(message_t *message) {
-
 
     // converts the parts of the message into network order
     message -> message_type = htonl(message -> message_type);
@@ -336,22 +329,21 @@ int write_message(message_t *message) {
     if (verify_message(message) != 0) return -1;
 
     // message and username are chars, so they don't need to be converted
-    if (write(settings.socket_fd, message, sizeof(message)) <= 0) {
-        fprintf(stderr, "Failed to send message\n");
+    if (write(settings.socket_fd, message, sizeof(message_t)) <= 0) {
+        fprintf(stderr, "Error: Failed to send message\n");
         return -1;
     }
-
-    printf("success\n");
     return 0;
 }
 
 void logout() {
     message_t logout_message = {0};
-    logout_message.message_type = LOGOUT;
+    logout_message.message_type = htonl(LOGOUT);
     memcpy(logout_message.username, settings.username, 32);
-    write_message(&logout_message);
+    write(settings.socket_fd, &logout_message, sizeof(message_t));
     connected = 0;
-
+    // DEBUG LINE
+    printf("logout");
 }
 
 void handle_signal(int signal) {
@@ -359,7 +351,6 @@ void handle_signal(int signal) {
         close(settings.socket_fd);
         exit(1);
     }
-    logout();
     connected = 0;
     return;
 }
@@ -413,12 +404,14 @@ int print_system_message(message_t *message) {
 int print_disconnect_message(message_t *message) {
     return fprintf(stdout, "%s[DISCONNECT] %s%s\n", COLOR_RED, message -> message, COLOR_RESET);
 }
+
 void* receive_messages_thread(void* arg) {
-    bool connected = 1;
+
+
     while (connected) {
          message_t message;
          // read message from the server
-         if (read(settings.socket_fd, &message, sizeof(message)) == sizeof(message_t)) {
+         if (perform_full_read(&message, sizeof(message_t)) == sizeof(message_t)) {
              // translate to host
              message.timestamp = ntohl(message.timestamp);
              message.message_type = ntohl(message.message_type);
@@ -433,30 +426,38 @@ void* receive_messages_thread(void* arg) {
              else if (message.message_type == DISCONNECT) {
                  print_disconnect_message(&message);
                  connected = 0;
-                 int val = -1;
-                 pthread_exit(&val);
              }
              else {
-                 fprintf(stderr, "Error getting message\n");
+                 fprintf(stderr, "Error: Error getting message\n");
              }
          }
-
+         else {
+             connected = 0;
+        }
     }
-    // while some condition(s) are true
-        // read message from the server (ensure no short reads)
-        // check the message type
-            // for message types, print the message and do highlight parsing (if not quiet)
-            // for system types, print the message in gray with username SYSTEM
-            // for disconnect types, print the reason in red with username DISCONNECT and exit
-            // for anything else, print an error
-
     pthread_exit(0);
+}
+
+
+int get_next_line(char *buffer, int size) {
+    int bytes = 0;
+    char c;
+    ssize_t bytes_read = 0;
+    while ((bytes_read = read(STDIN_FILENO, &c, 1)) == 1  && c != '\n' && bytes < size - 1) {
+        (buffer)[bytes] = c;
+        bytes++;
+    }
+    if (bytes_read != 1) return -1;
+    (buffer)[bytes] = '\0';
+    return bytes;
 }
 
 int main(int argc, char *argv[]) {
     // setup sigactions (ill-advised to use signal for this project, use sigaction with default (0) flags instead)
     struct sigaction sig_action = {0};
     sig_action.sa_handler = handle_signal;
+    sig_action.sa_flags = 0;
+    sigemptyset(&sig_action.sa_mask);
     sigaction(SIGINT, &sig_action, NULL);
     sigaction(SIGTERM, &sig_action, NULL);
 
@@ -472,7 +473,7 @@ int main(int argc, char *argv[]) {
 
     // connect to server
     if (connect(settings.socket_fd, (const struct sockaddr*) &settings.server, sizeof(settings.server)) != 0) {
-        fprintf(stderr, "Connection unsuccessful [%s]\n", strerror(errno));
+        fprintf(stderr, "Error: Connection unsuccessful [%s]\n", strerror(errno));
         close(settings.socket_fd);
         return -1;
     }
@@ -487,7 +488,7 @@ int main(int argc, char *argv[]) {
     // send the login message
     // htonl converts from host to network (sending a message to the network)
     if (write_message(&login_message) != 0) {
-        fprintf(stderr, "Unable to login\n");
+        fprintf(stderr, "Error: Unable to login\n");
         return -1;
     }
 
@@ -496,28 +497,31 @@ int main(int argc, char *argv[]) {
     pthread_create(&receive_thread, NULL, receive_messages_thread, NULL);
 
     // write messages onto the server
-    char *buffer;
-    long unsigned int len = 1024;
+    char buffer[1024] = {0};
+    long unsigned int len = 0;
     message_t message = {0};
     while (connected) {
-        int status = getline(&buffer, &len, stdin);
-        if (status == -1) {
-            logout();
-        }
 
-        memcpy(message.username, settings.username, 32);
-        message.message_type = MESSAGE_SEND;
-        memset(message.message, 0, 1024);
-        message.timestamp = time(NULL);
-        write_message(&message);
+        int status = get_next_line(buffer, 1024);
+
+        if (status == -1) {
+            pthread_cancel(receive_thread);
+            connected = 0;
+        }
+        else {
+            memcpy(message.username, settings.username, 32);
+            message.message_type = MESSAGE_SEND;
+            message.timestamp = time(NULL);
+
+            strncpy(message.message, buffer, 1023);
+            message.message[1023] = '\0';
+
+            write_message(&message);
+        }
     }
 
     // wait for the thread / clean up
-    void *receive_thread_return;
-    pthread_join(receive_thread, &receive_thread_return);
 
-    if (*((int *) receive_thread_return) == 0) {
-         logout();
-    }
+    if (connected) logout();
     close(settings.socket_fd);
 }
