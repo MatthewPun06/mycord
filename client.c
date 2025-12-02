@@ -40,6 +40,7 @@ static char* COLOR_RED = "\033[31m";
 static char* COLOR_GRAY = "\033[90m";
 static char* COLOR_RESET = "\033[0m";
 static settings_t settings = {0};
+static bool connected = 1;
 
 enum {
     NONE,
@@ -240,15 +241,24 @@ int process_args(int argc, char *argv[]) {
 }
 
 int get_username() {
+    // get username
     char *username = getlogin();
 
+    // check if the username was successfully gotten
     if (username == NULL) {
         fprintf(stderr, "Error getting user name\n");
         return -1;
     }
+
+    // check each character to see if it is printable or valid
     for (int i = 0; i < 31; i++) {
+        // copy the characters over
         settings.username[i] = username[i];
+
+        // if the username ends, finish
         if (username[i] == '\0') return 0;
+
+        // checks if the character is printable
         if (!isprint(username[i])) {
             fprintf(stderr, "Username contains non-printable characters\n");
             return -1;
@@ -291,7 +301,7 @@ ssize_t perform_full_read(void *buf, size_t n) {
 int verify_message(message_t *message) {
     // get a pointer to the message
     char text[1024];
-    memcpy(text, message -> message, 1024);;
+    memcpy(text, message -> message, 1024);
 
     // iterate through each character
     for (int i = 0; i < 1023; i++) {
@@ -305,7 +315,7 @@ int verify_message(message_t *message) {
         }
         if (text[i] == '\n') {
             // sets the rest of the string to null terminators
-            memset(text + i + 1, 0, 1024 - i - 1);
+            memset(text + i, 0, 1024 - i);
             return 0;
         }
         // if any other non-printable character is found, then the message is invalid
@@ -337,21 +347,33 @@ int write_message(message_t *message) {
     return 0;
 }
 
+void logout() {
+    message_t logout_message = {0};
+    logout_message.message_type = LOGOUT;
+    memcpy(logout_message.username, settings.username, 32);
+    write_message(&logout_message);
+    connected = 0;
+
+}
 int print_message(message_t *message) {
     // formats the time
     time_t t_stamp = message -> timestamp;
     char time_str[80];
     strftime(time_str, sizeof(time_str), "%Y-%m-%d %H:%M:%S", localtime(&t_stamp));
 
+    // print the time and the username
     int c_printed = fprintf(stdout, "[%s] %s: ", time_str, message -> username);
 
+    // start printing the message
     char *msg = (message -> message);
 
+    // get the mention name
     char mention_text[33];
     memcpy(mention_text + 1, settings.username, 32);
-    mention_text[0] = '@';
-    int mention_len = strnlen(mention_text, 33);
+    mention_text[0] = '@'; // formatted to include the @
+    int mention_len = strnlen(mention_text, 33); // length of the string to be replaced
 
+    // find the first appearance of the mention
     char *user_found = strstr(msg, mention_text);
 
     while (user_found != NULL) {
@@ -376,6 +398,13 @@ int print_message(message_t *message) {
 
 }
 
+int print_system_message(message_t *message) {
+    return fprintf(stdout, "%s[SYSTEM] %s%s\n", COLOR_GRAY, message -> message, COLOR_RESET);
+}
+
+int print_disconnect_message(message_t *message) {
+    return fprintf(stdout, "%s[DISCONNECT] %s%s\n", COLOR_RED, message -> message, COLOR_RESET);
+}
 void* receive_messages_thread(void* arg) {
     bool connected = 1;
     while (connected) {
@@ -388,14 +417,17 @@ void* receive_messages_thread(void* arg) {
 
              // check message type
              if (message.message_type == MESSAGE_RECV) {
-             
+                 print_message(&message);
              }
              else if (message.message_type == SYSTEM) {
-
+                 print_system_message(&message);
              }
              else if (message.message_type == DISCONNECT) {
-                 
+                 print_disconnect_message(&message);
                  connected = 0;
+             }
+             else {
+                 fprintf(stderr, "Error getting message");
              }
          }
 
@@ -411,7 +443,7 @@ void* receive_messages_thread(void* arg) {
     pthread_exit(0);
 }
 
-int min(int argc, char *argv[]) {
+int main(int argc, char *argv[]) {
     // setup sigactions (ill-advised to use signal for this project, use sigaction with default (0) flags instead)
     
 
@@ -448,16 +480,26 @@ int min(int argc, char *argv[]) {
     pthread_create(&receive_thread, NULL, receive_messages_thread, NULL);
 
     // write messages onto the server
+    char *buffer;
+    long unsigned int len = 1024;
+    message_t message = {0};
+    message.message_type = MESSAGE_SEND;
+    memcpy(message.username, settings.username, 32);
+    while (connected) {
+        int status = getline(&buffer, &len, stdin);
+        if (status == -1) {
+            logout();
+        }
+        memset(message.message, 0, 1024);
+        message.timestamp = time(NULL);
+        write_message(&message);
+    }
 
-    // while some condition(s) are true
-        // read a line from STDIN
-        // do some error checking (handle EOF, EINTR, etc.)
-        // send message to the server
-    
     // wait for the thread / clean up
     void *receive_thread_return;
     pthread_join(receive_thread, &receive_thread_return);
 
     // cleanup and return
+    close(settings.socket_fd);
     printf("success");
 }
