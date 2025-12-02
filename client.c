@@ -23,9 +23,9 @@ typedef enum MessageType {
 
 typedef struct __attribute__((packed)) Message {
     unsigned int message_type;
-    unsigned int timestamp;
     char username[32];
     char message[1024];
+    unsigned int timestamp;
 } message_t;
 
 typedef struct Settings {
@@ -40,7 +40,7 @@ static char* COLOR_RED = "\033[31m";
 static char* COLOR_GRAY = "\033[90m";
 static char* COLOR_RESET = "\033[0m";
 static settings_t settings = {0};
-static bool connected = 1;
+static bool connected = 0;
 
 enum {
     NONE,
@@ -283,10 +283,6 @@ int create_socket() {
     return 0; // success
 }
 
-void handle_signal(int signal) {
-    return;
-}
-
 ssize_t perform_full_read(void *buf, size_t n) {
     return -1;
 }
@@ -307,7 +303,7 @@ int verify_message(message_t *message) {
     for (int i = 0; i < 1023; i++) {
         // if a null terminator is found, then the message has ended and we can return 0
         if (text[i] == '\0') {
-            if (i == 0) {
+            if (i == 0 && message -> message_type == htonl(MESSAGE_SEND)) {
                 fprintf(stderr, "Empty Message\n");
                 return -1;
             }
@@ -332,6 +328,7 @@ int verify_message(message_t *message) {
 
 int write_message(message_t *message) {
 
+
     // converts the parts of the message into network order
     message -> message_type = htonl(message -> message_type);
     message -> timestamp = htonl(message -> timestamp);
@@ -344,6 +341,7 @@ int write_message(message_t *message) {
         return -1;
     }
 
+    printf("success\n");
     return 0;
 }
 
@@ -354,6 +352,16 @@ void logout() {
     write_message(&logout_message);
     connected = 0;
 
+}
+
+void handle_signal(int signal) {
+    if (!connected) {
+        close(settings.socket_fd);
+        exit(1);
+    }
+    logout();
+    connected = 0;
+    return;
 }
 int print_message(message_t *message) {
     // formats the time
@@ -425,9 +433,11 @@ void* receive_messages_thread(void* arg) {
              else if (message.message_type == DISCONNECT) {
                  print_disconnect_message(&message);
                  connected = 0;
+                 int val = -1;
+                 pthread_exit(&val);
              }
              else {
-                 fprintf(stderr, "Error getting message");
+                 fprintf(stderr, "Error getting message\n");
              }
          }
 
@@ -445,7 +455,10 @@ void* receive_messages_thread(void* arg) {
 
 int main(int argc, char *argv[]) {
     // setup sigactions (ill-advised to use signal for this project, use sigaction with default (0) flags instead)
-    
+    struct sigaction sig_action = {0};
+    sig_action.sa_handler = handle_signal;
+    sigaction(SIGINT, &sig_action, NULL);
+    sigaction(SIGTERM, &sig_action, NULL);
 
     // parse arguments
     int status = process_args(argc, argv);
@@ -460,8 +473,11 @@ int main(int argc, char *argv[]) {
     // connect to server
     if (connect(settings.socket_fd, (const struct sockaddr*) &settings.server, sizeof(settings.server)) != 0) {
         fprintf(stderr, "Connection unsuccessful [%s]\n", strerror(errno));
+        close(settings.socket_fd);
         return -1;
     }
+
+    connected = 1;
 
     // create and send login message
     message_t login_message = {0};
@@ -483,13 +499,14 @@ int main(int argc, char *argv[]) {
     char *buffer;
     long unsigned int len = 1024;
     message_t message = {0};
-    message.message_type = MESSAGE_SEND;
-    memcpy(message.username, settings.username, 32);
     while (connected) {
         int status = getline(&buffer, &len, stdin);
         if (status == -1) {
             logout();
         }
+
+        memcpy(message.username, settings.username, 32);
+        message.message_type = MESSAGE_SEND;
         memset(message.message, 0, 1024);
         message.timestamp = time(NULL);
         write_message(&message);
@@ -499,7 +516,8 @@ int main(int argc, char *argv[]) {
     void *receive_thread_return;
     pthread_join(receive_thread, &receive_thread_return);
 
-    // cleanup and return
+    if (*((int *) receive_thread_return) == 0) {
+         logout();
+    }
     close(settings.socket_fd);
-    printf("success");
 }
