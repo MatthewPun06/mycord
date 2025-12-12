@@ -6,9 +6,28 @@
 #include "message.h"
 #include "net_util.h"
 #include <arpa/inet.h>
+#include <stdio.h>
 
-static inline int send_message(int sockfd, const message_t *msg) {
-    return write_full(sockfd, msg, sizeof(message_t));
+static inline int sanitize_ascii(char *str, size_t max_len) {
+    size_t i, j = 0;
+
+    for (i = 0; i < max_len && str[i] != '\0'; i++) {
+        if (str[i] >= 32 && str[i] <= 126) {
+            str[j++] = str[i]; // keep printable ASCII
+        }
+        else {
+            fprintf(stderr, "Error: non-printable characters found\n");
+            return -1; // non printable characters are not allowed
+        }
+    }
+    str[j] = '\0'; // ensure null-terminated
+    return 0;
+}
+
+static inline int send_message(int sockfd, message_t *msg) {
+    if (sanitize_ascii(msg->message, sizeof(msg->message) - 1) == 0)
+    	return write_full(sockfd, msg, sizeof(message_t));
+    return 0;
 }
 
 static inline int recv_message(int sockfd, message_t *msg) {

@@ -17,10 +17,13 @@
 #include <pwd.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <signal.h>
 
 #define RED     "\033[31m"
 #define GRAY    "\033[90m"
 #define RESET   "\033[0m"
+
+volatile int running = 1;
 
 typedef struct {
     int sockfd;
@@ -272,30 +275,18 @@ static void format_timestamp(char *out, size_t size, uint32_t timestamp) {
     strftime(out, size, "%Y-%m-%d %H:%M:%S", &tm);
 }
 
-void write_all(const char *buf, size_t len) {
-    size_t total = 0;
-    while (total < len) {
-        ssize_t n = write(STDOUT_FILENO, buf + total, len - total);
-        if (n <= 0) return;  // ignore errors for simplicity
-        total += n;
-    }
-}
 
 void print_message_recv(const message_t *msg, const char *my_username) {
-    // Format timestamp
+    // Convert timestamp to human-readable format
     time_t t = (time_t)msg->timestamp;
     struct tm tm;
     localtime_r(&t, &tm);
 
     char tbuf[32];
-    strftime(tbuf, sizeof(tbuf), "%Y-%m-%d %H:%M:%S", &tm);
+    format_timestamp(tbuf, sizeof(tbuf), t);
 
-    // Print prefix
-    write_all("[", 1);
-    write_all(tbuf, strlen(tbuf));
-    write_all("] ", 2);
-    write_all(msg->username, strlen(msg->username));
-    write_all(": ", 2);
+    // Print prefix: [timestamp] username:
+    printf("[%s] %s: ", tbuf, msg->username);
 
     // Inline printing with mention highlighting
     size_t ulen = strlen(my_username);
@@ -304,36 +295,33 @@ void print_message_recv(const message_t *msg, const char *my_username) {
     while (*p) {
         if (*p == '@' && strncmp(p + 1, my_username, ulen) == 0) {
             // Highlight mention: bell + red ANSI
-            write_all("\a\033[31m@", 6);  // \a + \033[31m@
-            write_all(my_username, ulen);
-            write_all("\033[0m", 4);      // reset color
+            printf("\a\033[31m@%s\033[0m", my_username);
             p += 1 + ulen;
         } else {
-            write_all(p, 1);
+            putchar(*p);
             p++;
         }
     }
 
-    write_all("\n", 1);
+    putchar('\n');
+    fflush(stdout);  // ensure it prints immediately
 }
 
 void print_disconnect(const message_t *msg) {
-    write_all("\033[31m[DISCONNECT] ", 16);
-    write_all(msg->message, strlen(msg->message));
-    write_all("\033[0m\n", 5);
+    printf("\033[31m[DISCONNECT] %s\033[0m\n", msg->message);
+    fflush(stdout);
 }
 
 void print_system(const message_t *msg) {
-    write_all("\033[90m[SYSTEM] ", 12);
-    write_all(msg->message, strlen(msg->message));
-    write_all("\033[0m\n", 5);
+    printf("\033[90m[SYSTEM] %s\033[0m\n", msg->message);
+    fflush(stdout);
 }
 
 void *recv_thread(void *arg) {
     thread_ctx_t *ctx = (thread_ctx_t *)arg;
     message_t msg;
 
-    while (1) {
+    while (*ctx->running) {
         if (read_full(ctx->sockfd, &msg, sizeof(msg)) <= 0) {
             // Server closed connection
             exit(0);
@@ -348,6 +336,7 @@ void *recv_thread(void *arg) {
                 break;
 
             case MSG_DISCONNECT:
+                running = 0;
                 print_disconnect(&msg);
                 exit(0);
 
@@ -360,41 +349,63 @@ void *recv_thread(void *arg) {
                 break;
         }
     }
+    return NULL;
 }
 
 void *send_thread(void *arg) {
-    thread_ctx_t *ctx = arg;
+    thread_ctx_t *ctx = (thread_ctx_t *) arg;
     char line[MESSAGE_LEN];
 
     while (*ctx->running) {
         if (!fgets(line, sizeof(line), stdin)) {
             // EOF encountered
-            message_t logout = make_logout_message();
-            send_message(ctx->sockfd, &logout);
             *ctx->running = 0;
-            shutdown(ctx->sockfd, SHUT_RDWR);
-            close(ctx->sockfd);
             break;
         }
 
         // Strip newline
         line[strcspn(line, "\n")] = '\0';
 
-        if (strlen(line) == 0)
+        if (strlen(line) == 0) {
+            const char *err = "Cannot send empty message.\n";
+            write(STDERR_FILENO, err, strlen(err));
             continue;
-
+        }
         message_t msg = make_send_message(ctx -> username, line);
         if (send_message(ctx->sockfd, &msg) < 0) {
             *ctx->running = 0;
             break;
         }
     }
+    message_t logout = make_logout_message();
+    send_message(ctx -> sockfd, &logout);
 
     return NULL;
 }
 
 
+/////////////////////
+// SIGNAL HANDLING //
+/////////////////////
+
+void handle_signal(int sig) {
+    running = 0;  // tell threads to stop
+    kill(getpid(), SIGINT);
+}
+
+void setup_signal_handlers() {
+    struct sigaction sa;
+    sa.sa_handler = handle_signal;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+}
+
+
 int main(int argc, char **argv) {
+    setup_signal_handlers();
+
     client_args_t args;
 
     // if the cli arguments are misformed, print help and exit with error code 1
@@ -432,8 +443,6 @@ int main(int argc, char **argv) {
     message_t login = make_login_message(args.username);
     send_message(client.sockfd, &login);
 
-    volatile int running = 1;
-
     // initialize thread contexts
     thread_ctx_t ctx = {
         .sockfd = client.sockfd,
@@ -454,6 +463,7 @@ int main(int argc, char **argv) {
     pthread_join(recv_tid, NULL);
 
     // safely close
+
     net_client_close(&client);
     free(args.username);
     return 0;
