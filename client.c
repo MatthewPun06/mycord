@@ -1,7 +1,12 @@
 // client_args.c
 #include "client_args.h"
+#include "net_client.h"
+
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
+#include <arpa/inet.h>
+#include <netdb.h>
 #include <stdlib.h>
 #include <getopt.h>
 
@@ -92,6 +97,89 @@ int parse_args(int argc, char **argv, client_args_t *args) {
     return 0;
 }
 
+void net_client_init(net_client_t *client, const char *ip, const char *domain, int port) {
+    // fill the client information with 0s
+    memset(client, 0, sizeof(*client));
+
+    // initialize the port
+    client->port = port;
+
+    // initialize the domain/ip of the client
+    if (domain && domain[0] != '\0') {
+        client->use_domain = true;
+        strncpy(client->domain, domain, sizeof(client->domain) - 1);
+    } else {
+        client->use_domain = false;
+        strncpy(client->ip, ip, sizeof(client->ip) - 1);
+    }
+}
+
+int net_client_connect(net_client_t *client) {
+    // Create socket
+    client->sockfd = socket(AF_INET, SOCK_STREAM, 0);
+    if (client->sockfd < 0) {
+        perror("socket");
+        return -1;
+    }
+
+    // set the server address to 0s
+    memset(&client->server_addr, 0, sizeof(client->server_addr));
+    // IP_4 address
+    client->server_addr.sin_family = AF_INET;
+    // set the port using network endianness
+    client->server_addr.sin_port = htons(client->port);
+
+    // chooses domain vs ip
+    if (client->use_domain) {
+        // Resolve domain (DNS)
+        struct addrinfo hints, *result;
+        memset(&hints, 0, sizeof(hints));
+        hints.ai_family = AF_INET; // IP_4
+        hints.ai_socktype = SOCK_STREAM; // TCP
+
+        // attempt to resolve domain
+        int err = getaddrinfo(client->domain, NULL, &hints, &result);
+        if (err != 0) {
+            fprintf(stderr, "DNS lookup failed: %s\n", gai_strerror(err));
+            close(client->sockfd);
+            return -1;
+        }
+
+        // get the first address
+        struct sockaddr_in *addr = (struct sockaddr_in *)result->ai_addr;
+        // gets the address and sets it to the client (copied struct)
+        client->server_addr.sin_addr = addr->sin_addr;
+
+        // frees the list of addresses resolved from the domain name
+        freeaddrinfo(result);
+
+
+    } else {
+        // Use IP directly
+        if (inet_pton(AF_INET, client->ip, &client->server_addr.sin_addr) <= 0) {
+            perror("inet_pton");
+            close(client->sockfd);
+            return -1;
+        }
+    }
+
+    // Connect
+    if (connect(client->sockfd, (struct sockaddr *)&client->server_addr,
+                sizeof(client->server_addr)) < 0) {
+        perror("connect");
+        close(client->sockfd);
+        return -1;
+    }
+
+    return 0;
+}
+
+void net_client_close(net_client_t *client) {
+    // if the socket exists, close it
+    if (client->sockfd > 0) {
+        close(client->sockfd);
+    }
+}
 
 int main(int argc, char **argv) {
     client_args_t args;
@@ -108,14 +196,22 @@ int main(int argc, char **argv) {
         return 0;
     }
 
-    // DEBUG LINES
-    printf("port = %d\n", args.port);
-    printf("quiet = %d\n", args.quiet);
 
-    if (args.domain[0] != '\0')
-        printf("domain = %s\n", args.domain);
-    else
-        printf("ip = %s\n", args.ip);
+    // declare and innitialize client
+    net_client_t client;
+    net_client_init(&client, args.ip, args.domain, args.port);
 
+    // attempt to connect to the server
+    if (net_client_connect(&client) != 0) {
+        fprintf(stderr, "Failed to connect to server.\n");
+        return 1;
+    }
+
+    printf("Connected!\n");
+
+    // ---- your message send/recv threads go here ----
+
+    net_client_close(&client);
     return 0;
+
 }
