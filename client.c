@@ -1,6 +1,8 @@
 // client_args.c
 #include "client_args.h"
 #include "net_client.h"
+#include "message_io.h"
+#include "net_util.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -9,7 +11,26 @@
 #include <netdb.h>
 #include <stdlib.h>
 #include <getopt.h>
+#include <time.h>
+#include <pthread.h>
+#include <string.h>
+#include <pwd.h>
+#include <sys/types.h>
+#include <sys/wait.h>
 
+#define RED     "\033[31m"
+#define GRAY    "\033[90m"
+#define RESET   "\033[0m"
+
+typedef struct {
+    int sockfd;
+    char username[USERNAME_LEN];   // your own username
+    volatile int *running;         // shared flag
+} thread_ctx_t;
+
+///////////////////
+//  CLI PARSING  //
+///////////////////
 
 void print_help(const char *progname) {
     printf("usage: %s [-h] [--port PORT] [--ip IP] [--domain DOMAIN] [--quiet]\n\n", progname);
@@ -97,6 +118,63 @@ int parse_args(int argc, char **argv, client_args_t *args) {
     return 0;
 }
 
+char *get_username_exec() {
+    // pipes (read and write)
+    int pipefd[2];
+    if (pipe(pipefd) == -1) {
+        perror("pipe");
+        return NULL;
+    }
+
+    // forking copies the pipes
+    pid_t pid = fork();
+    if (pid < 0) {
+        perror("fork");
+        return NULL;
+    }
+
+    if (pid == 0) {
+        // --- CHILD ---
+        close(pipefd[0]);            // close read end
+        dup2(pipefd[1], STDOUT_FILENO);  // redirect stdout to pipe
+        close(pipefd[1]);
+
+        // Replace child with script
+        execl("./get_user.sh", "get_user.sh", (char *)NULL);
+
+        // If exec fails:
+        perror("exec");
+        exit(1);
+    }
+
+    // --- PARENT ---
+    close(pipefd[1]);  // close write end
+
+    // read username from the pipe
+    char buffer[USERNAME_LEN] = {0};
+    ssize_t n = read(pipefd[0], buffer, sizeof(buffer) - 1);
+    close(pipefd[0]);
+
+    waitpid(pid, NULL, 0);  // clean up child
+
+    if (n <= 0) {
+        return NULL;
+    }
+
+    // strip newline if present
+    if (buffer[n - 1] == '\n') {
+        buffer[n - 1] = '\0';
+    }
+
+    char *username = malloc(strlen(buffer) + 1);
+    strcpy(username, buffer);
+    return username;
+}
+
+////////////////////////
+// NETWORK CONNECTION //
+////////////////////////
+
 void net_client_init(net_client_t *client, const char *ip, const char *domain, int port) {
     // fill the client information with 0s
     memset(client, 0, sizeof(*client));
@@ -181,6 +259,141 @@ void net_client_close(net_client_t *client) {
     }
 }
 
+
+
+///////////////////////////////
+// RECIEVE AND SEND PTHREADS //
+///////////////////////////////
+
+static void format_timestamp(char *out, size_t size, uint32_t timestamp) {
+    time_t t = timestamp;
+    struct tm tm;
+    localtime_r(&t, &tm);
+    strftime(out, size, "%Y-%m-%d %H:%M:%S", &tm);
+}
+
+void write_all(const char *buf, size_t len) {
+    size_t total = 0;
+    while (total < len) {
+        ssize_t n = write(STDOUT_FILENO, buf + total, len - total);
+        if (n <= 0) return;  // ignore errors for simplicity
+        total += n;
+    }
+}
+
+void print_message_recv(const message_t *msg, const char *my_username) {
+    // Format timestamp
+    time_t t = (time_t)msg->timestamp;
+    struct tm tm;
+    localtime_r(&t, &tm);
+
+    char tbuf[32];
+    strftime(tbuf, sizeof(tbuf), "%Y-%m-%d %H:%M:%S", &tm);
+
+    // Print prefix
+    write_all("[", 1);
+    write_all(tbuf, strlen(tbuf));
+    write_all("] ", 2);
+    write_all(msg->username, strlen(msg->username));
+    write_all(": ", 2);
+
+    // Inline printing with mention highlighting
+    size_t ulen = strlen(my_username);
+    const char *p = msg->message;
+
+    while (*p) {
+        if (*p == '@' && strncmp(p + 1, my_username, ulen) == 0) {
+            // Highlight mention: bell + red ANSI
+            write_all("\a\033[31m@", 6);  // \a + \033[31m@
+            write_all(my_username, ulen);
+            write_all("\033[0m", 4);      // reset color
+            p += 1 + ulen;
+        } else {
+            write_all(p, 1);
+            p++;
+        }
+    }
+
+    write_all("\n", 1);
+}
+
+void print_disconnect(const message_t *msg) {
+    write_all("\033[31m[DISCONNECT] ", 16);
+    write_all(msg->message, strlen(msg->message));
+    write_all("\033[0m\n", 5);
+}
+
+void print_system(const message_t *msg) {
+    write_all("\033[90m[SYSTEM] ", 12);
+    write_all(msg->message, strlen(msg->message));
+    write_all("\033[0m\n", 5);
+}
+
+void *recv_thread(void *arg) {
+    thread_ctx_t *ctx = (thread_ctx_t *)arg;
+    message_t msg;
+
+    while (1) {
+        if (read_full(ctx->sockfd, &msg, sizeof(msg)) <= 0) {
+            // Server closed connection
+            exit(0);
+        }
+
+        msg.type = ntohl(msg.type);
+        msg.timestamp = ntohl(msg.timestamp);
+
+        switch (msg.type) {
+            case MSG_MESSAGE_RECV:
+                print_message_recv(&msg, ctx->username);
+                break;
+
+            case MSG_DISCONNECT:
+                print_disconnect(&msg);
+                exit(0);
+
+            case MSG_SYSTEM:
+                print_system(&msg);
+                break;
+
+            default:
+                fprintf(stderr, "Unknown message type %u\n", msg.type);
+                break;
+        }
+    }
+}
+
+void *send_thread(void *arg) {
+    thread_ctx_t *ctx = arg;
+    char line[MESSAGE_LEN];
+
+    while (*ctx->running) {
+        if (!fgets(line, sizeof(line), stdin)) {
+            // EOF encountered
+            message_t logout = make_logout_message();
+            send_message(ctx->sockfd, &logout);
+            *ctx->running = 0;
+            shutdown(ctx->sockfd, SHUT_RDWR);
+            close(ctx->sockfd);
+            break;
+        }
+
+        // Strip newline
+        line[strcspn(line, "\n")] = '\0';
+
+        if (strlen(line) == 0)
+            continue;
+
+        message_t msg = make_send_message(ctx -> username, line);
+        if (send_message(ctx->sockfd, &msg) < 0) {
+            *ctx->running = 0;
+            break;
+        }
+    }
+
+    return NULL;
+}
+
+
 int main(int argc, char **argv) {
     client_args_t args;
 
@@ -196,6 +409,12 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+    // get username
+    args.username = get_username_exec();
+    if (!args.username) {
+        fprintf(stderr, "Failed to get username.\n");
+        return 1;
+    }
 
     // declare and innitialize client
     net_client_t client;
@@ -209,9 +428,34 @@ int main(int argc, char **argv) {
 
     printf("Connected!\n");
 
-    // ---- your message send/recv threads go here ----
+    // login
+    message_t login = make_login_message(args.username);
+    send_message(client.sockfd, &login);
 
+    volatile int running = 1;
+
+    // initialize thread contexts
+    thread_ctx_t ctx = {
+        .sockfd = client.sockfd,
+        .running = &running
+    };
+
+    // copy the username into the threads
+    strncpy(ctx.username, args.username, USERNAME_LEN - 1);
+
+    // declare pthreads and create them
+    pthread_t recv_tid, send_tid;
+
+    pthread_create(&recv_tid, NULL, recv_thread, &ctx);
+    pthread_create(&send_tid, NULL, send_thread, &ctx);
+
+    // when the threads exit, end up here
+    pthread_join(send_tid, NULL);
+    pthread_join(recv_tid, NULL);
+
+    // safely close
     net_client_close(&client);
+    free(args.username);
     return 0;
 
 }

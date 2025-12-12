@@ -20,6 +20,6 @@ typedef struct __attribute__((packed)) {
     uint32_t timestamp;                // UNIX timestamp
     char username[USERNAME_LEN];       // null-terminated
     char message[MESSAGE_LEN];         // null-terminated
-} mc_message_t;
+} message_t;
 
 #endif

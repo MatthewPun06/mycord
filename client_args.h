@@ -8,6 +8,7 @@ typedef struct {
     int port;
     char ip[256];
     char domain[256];
+    char *username;
     bool quiet;
     bool show_help;
     bool ip_set_explicitly;
