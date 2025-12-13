@@ -32,6 +32,9 @@ typedef struct {
     volatile int *running;         // shared flag
 } thread_ctx_t;
 
+pthread_t recv_tid = 0;
+pthread_t send_tid = 0;
+
 ///////////////////
 //  CLI PARSING  //
 ///////////////////
@@ -324,13 +327,17 @@ void print_system(const message_t *msg) {
 }
 
 void *recv_thread(void *arg) {
+pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL);
+    pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, NULL);
+
     thread_ctx_t *ctx = (thread_ctx_t *)arg;
     message_t msg;
 
     while (*ctx->running) {
         if (read_full(ctx->sockfd, &msg, sizeof(msg)) <= 0) {
             // Server closed connection
-            exit(0);
+            running = 0;
+            break;
         }
 
         msg.type = ntohl(msg.type);
@@ -344,7 +351,7 @@ void *recv_thread(void *arg) {
             case MSG_DISCONNECT:
                 running = 0;
                 print_disconnect(&msg);
-                exit(0);
+                pthread_exit(NULL);
 
             case MSG_SYSTEM:
                 print_system(&msg);
@@ -355,10 +362,13 @@ void *recv_thread(void *arg) {
                 break;
         }
     }
-    return NULL;
+    pthread_exit(NULL);
 }
 
 void *send_thread(void *arg) {
+pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL);
+    pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, NULL);
+
     thread_ctx_t *ctx = (thread_ctx_t *) arg;
     char line[MESSAGE_LEN];
 
@@ -386,7 +396,7 @@ void *send_thread(void *arg) {
     message_t logout = make_logout_message();
     send_message(ctx -> sockfd, &logout);
 
-    return NULL;
+    pthread_exit(0);
 }
 
 
@@ -396,7 +406,8 @@ void *send_thread(void *arg) {
 
 void handle_signal(int sig) {
     running = 0;  // tell threads to stop
-    kill(getpid(), SIGINT);
+    pthread_cancel(recv_tid);
+    pthread_cancel(send_tid);
 }
 
 void setup_signal_handlers() {
@@ -428,6 +439,7 @@ int main(int argc, char **argv) {
 
     // get username
     args.username = get_username_exec();
+
     if (!args.username) {
         fprintf(stderr, "Failed to get username.\n");
         return 1;
@@ -440,6 +452,7 @@ int main(int argc, char **argv) {
     // attempt to connect to the server
     if (net_client_connect(&client) != 0) {
         fprintf(stderr, "Failed to connect to server.\n");
+        free(args.username);
         return 1;
     }
 
@@ -458,8 +471,6 @@ int main(int argc, char **argv) {
     strncpy(ctx.username, args.username, USERNAME_LEN - 1);
 
     // declare pthreads and create them
-    pthread_t recv_tid, send_tid;
-
     pthread_create(&recv_tid, NULL, recv_thread, &ctx);
     pthread_create(&send_tid, NULL, send_thread, &ctx);
 
