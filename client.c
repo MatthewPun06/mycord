@@ -351,6 +351,7 @@ pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL);
             case MSG_DISCONNECT:
                 running = 0;
                 print_disconnect(&msg);
+                pthread_cancel(send_tid);
                 pthread_exit(NULL);
 
             case MSG_SYSTEM:
