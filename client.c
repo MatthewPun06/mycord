@@ -27,6 +27,7 @@ volatile int running = 1;
 
 typedef struct {
     int sockfd;
+    bool quiet;
     char username[USERNAME_LEN];   // your own username
     volatile int *running;         // shared flag
 } thread_ctx_t;
@@ -154,7 +155,7 @@ char *get_username_exec() {
     close(pipefd[1]);  // close write end
 
     // read username from the pipe
-    char buffer[USERNAME_LEN] = {0};
+    char buffer[USERNAME_LEN-1] = {0};
     ssize_t n = read(pipefd[0], buffer, sizeof(buffer) - 1);
     close(pipefd[0]);
 
@@ -169,7 +170,7 @@ char *get_username_exec() {
         buffer[n - 1] = '\0';
     }
 
-    char *username = malloc(strlen(buffer) + 1);
+    char *username = malloc(USERNAME_LEN);
     strcpy(username, buffer);
     return username;
 }
@@ -276,7 +277,7 @@ static void format_timestamp(char *out, size_t size, uint32_t timestamp) {
 }
 
 
-void print_message_recv(const message_t *msg, const char *my_username) {
+void print_message_recv(const message_t *msg, const char *my_username, thread_ctx_t *ctx) {
     // Convert timestamp to human-readable format
     time_t t = (time_t)msg->timestamp;
     struct tm tm;
@@ -294,8 +295,13 @@ void print_message_recv(const message_t *msg, const char *my_username) {
 
     while (*p) {
         if (*p == '@' && strncmp(p + 1, my_username, ulen) == 0) {
-            // Highlight mention: bell + red ANSI
-            printf("\a\033[31m@%s\033[0m", my_username);
+            if (ctx -> quiet) {
+                printf("@%s", my_username);
+            }
+            else {
+                // Highlight mention: bell + red ANSI
+                printf("\a\033[31m@%s\033[0m", my_username);
+            }
             p += 1 + ulen;
         } else {
             putchar(*p);
@@ -332,7 +338,7 @@ void *recv_thread(void *arg) {
 
         switch (msg.type) {
             case MSG_MESSAGE_RECV:
-                print_message_recv(&msg, ctx->username);
+                print_message_recv(&msg, ctx->username, ctx);
                 break;
 
             case MSG_DISCONNECT:
@@ -437,8 +443,6 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    printf("Connected!\n");
-
     // login
     message_t login = make_login_message(args.username);
     send_message(client.sockfd, &login);
@@ -446,7 +450,8 @@ int main(int argc, char **argv) {
     // initialize thread contexts
     thread_ctx_t ctx = {
         .sockfd = client.sockfd,
-        .running = &running
+        .running = &running,
+        .quiet = args.quiet
     };
 
     // copy the username into the threads
