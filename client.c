@@ -88,7 +88,7 @@ int parse_args(int argc, char **argv, client_args_t *args) {
                 // optarg is a global variable from the getopts library
                 args->port = atoi(optarg);
                 if (args->port <= 0 || args->port > 65535) {
-                    fprintf(stderr, "Invalid port number: %s\n", optarg);
+                    fprintf(stderr, "Error: Invalid port number: %s\n", optarg);
                     return -1;
                 }
                 break;
@@ -129,14 +129,14 @@ char *get_username_exec() {
     // pipes (read and write)
     int pipefd[2];
     if (pipe(pipefd) == -1) {
-        perror("pipe");
+        perror("Error: pipe");
         return NULL;
     }
 
     // forking copies the pipes
     pid_t pid = fork();
     if (pid < 0) {
-        perror("fork");
+        perror("Error: fork");
         return NULL;
     }
 
@@ -150,7 +150,7 @@ char *get_username_exec() {
         execl("./get_user.sh", "get_user.sh", (char *)NULL);
 
         // If exec fails:
-        perror("exec");
+        perror("Error: exec (finding username)");
         exit(1);
     }
 
@@ -203,7 +203,7 @@ int net_client_connect(net_client_t *client) {
     // Create socket
     client->sockfd = socket(AF_INET, SOCK_STREAM, 0);
     if (client->sockfd < 0) {
-        perror("socket");
+        perror("Error: socket creation");
         return -1;
     }
 
@@ -225,7 +225,7 @@ int net_client_connect(net_client_t *client) {
         // attempt to resolve domain
         int err = getaddrinfo(client->domain, NULL, &hints, &result);
         if (err != 0) {
-            fprintf(stderr, "DNS lookup failed: %s\n", gai_strerror(err));
+            fprintf(stderr, "Error: DNS lookup failed: %s\n", gai_strerror(err));
             close(client->sockfd);
             return -1;
         }
@@ -242,7 +242,7 @@ int net_client_connect(net_client_t *client) {
     } else {
         // Use IP directly
         if (inet_pton(AF_INET, client->ip, &client->server_addr.sin_addr) <= 0) {
-            perror("inet_pton");
+            perror("Error: inet_pton");
             close(client->sockfd);
             return -1;
         }
@@ -251,7 +251,7 @@ int net_client_connect(net_client_t *client) {
     // Connect
     if (connect(client->sockfd, (struct sockaddr *)&client->server_addr,
                 sizeof(client->server_addr)) < 0) {
-        perror("connect");
+        perror("Error: connect");
         close(client->sockfd);
         return -1;
     }
@@ -359,7 +359,7 @@ pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL);
                 break;
 
             default:
-                fprintf(stderr, "Unknown message type %u\n", msg.type);
+                fprintf(stderr, "Error: Unknown message type %u\n", msg.type);
                 break;
         }
     }
@@ -384,7 +384,7 @@ pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL);
         line[strcspn(line, "\n")] = '\0';
 
         if (strlen(line) == 0) {
-            const char *err = "Cannot send empty message.\n";
+            const char *err = "Error: Cannot send empty message.\n";
             write(STDERR_FILENO, err, strlen(err));
             continue;
         }
@@ -442,7 +442,7 @@ int main(int argc, char **argv) {
     args.username = get_username_exec();
 
     if (!args.username) {
-        fprintf(stderr, "Failed to get username.\n");
+        fprintf(stderr, "Error: Failed to get username.\n");
         return 1;
     }
 
@@ -452,7 +452,7 @@ int main(int argc, char **argv) {
 
     // attempt to connect to the server
     if (net_client_connect(&client) != 0) {
-        fprintf(stderr, "Failed to connect to server.\n");
+        fprintf(stderr, "Error: Failed to connect to server.\n");
         free(args.username);
         return 1;
     }
